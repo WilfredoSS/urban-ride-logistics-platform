@@ -1,0 +1,11 @@
+{
+    "report_id": "REP-20260706174623",
+    "generated_at": "2026-07-06T17:46:23.150798",
+    "platform_metrics": {
+        "users_by_role": {
+            "CLIENTE": 1,
+            "CONDUCTOR": 0
+        }
+    },
+    "system_status": "OPTIMAL"
+}
