@@ -1,55 +1,118 @@
 package com.wilfredoss.urbanridelogistics.presentation.auth
 
+import android.app.Application
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.wilfredoss.urbanridelogistics.data.local.SessionManager
 import com.wilfredoss.urbanridelogistics.data.remote.RetrofitClient
+import com.wilfredoss.urbanridelogistics.data.remote.dto.LoginRequest
+import com.wilfredoss.urbanridelogistics.data.remote.dto.RegisterRequest
+import com.wilfredoss.urbanridelogistics.data.remote.dto.UserDto
 import com.wilfredoss.urbanridelogistics.data.repository.AuthRepositoryImpl
 import com.wilfredoss.urbanridelogistics.domain.usecase.LoginUseCase
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class AuthViewModel : ViewModel() {
+/**
+ * AuthViewModel gestiona el ciclo de vida de la autenticación y la persistencia de la sesión.
+ * Hereda de AndroidViewModel para acceder de forma segura al contexto de la aplicación para SessionManager.
+ */
+class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
-    // Inicialización manual de dependencias para el portafolio (Clean Architecture)
-    private val repository = AuthRepositoryImpl(RetrofitClient.authApiService)
-    private val loginUseCase = LoginUseCase(repository)
-
-    // Estado privado mutable y estado público expuesto de solo lectura
+    private val sessionManager = SessionManager(application.getApplicationContext())
     private val _state = mutableStateOf(AuthState())
     val state: State<AuthState> = _state
 
-    fun login(email: String, password: String) {
-        // Cambiamos el estado a cargando y limpiamos errores previos
-        _state.value = _state.value.copy(isLoading = true, errorMessage = null)
+    init {
+        observeSession()
+    }
 
-        // Lanzamos una coroutine en el hilo de ciclo de vida del ViewModel (segundo plano)
+    /**
+     * Observa los cambios en la sesión de forma reactiva.
+     * Si el token desaparece (por logout o expiración), se actualiza el estado global.
+     */
+    private fun observeSession() {
         viewModelScope.launch {
-            try {
-                val response = loginUseCase(email, password)
-
-                if (response.isSuccessful && response.body() != null) {
-                    val body = response.body()!!
+            kotlinx.coroutines.flow.combine(
+                sessionManager.token,
+                sessionManager.userRole
+            ) { token, role ->
+                token to role
+            }.collect { (token, role) ->
+                if (!token.isNullOrBlank() && !role.isNullOrBlank()) {
                     _state.value = _state.value.copy(
-                        isLoading = false,
-                        token = body.token,
-                        user = body.user,
-                        isSuccess = true
+                        isSuccess = true,
+                        token = token,
+                        user = _state.value.user ?: UserDto(id = 0, name = "Usuario", email = "", role = role)
                     )
-                } else {
-                    // Capturamos el error si el backend responde con un 401 o 400
-                    _state.value = _state.value.copy(
-                        isLoading = false,
-                        errorMessage = "Credenciales incorrectas o error en el servidor."
-                    )
+                } else if (token.isNullOrBlank() && _state.value.isSuccess) {
+                    _state.value = AuthState(isSuccess = false)
                 }
-            } catch (e: Exception) {
-                // Capturamos fallos de red (ej. si el backend está apagado o no hay internet)
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    errorMessage = "No se pudo conectar al servidor. Verifica tu conexión."
-                )
             }
         }
+    }
+
+    fun login(email: String, password: String) {
+        _state.value = AuthState(isLoading = true)
+        viewModelScope.launch {
+            try {
+                val response = RetrofitClient.authApiService.login(LoginRequest(email, password))
+                if (response.isSuccessful && response.body() != null) {
+                    val authBody = response.body()!!
+
+                    sessionManager.saveSession(
+                        token = authBody.token,
+                        role = authBody.user.role,
+                        name = authBody.user.name
+                    )
+
+                    _state.value = AuthState(
+                        isSuccess = true,
+                        token = authBody.token,
+                        user = authBody.user
+                    )
+                } else {
+                    _state.value = AuthState(errorMessage = "Credenciales incorrectas")
+                }
+            } catch (e: Exception) {
+                _state.value = AuthState(errorMessage = "Error de red: ${e.localizedMessage}")
+            }
+        }
+    }
+
+    fun register(name: String, email: String, password: String, roleId: Int) {
+        _state.value = AuthState(isLoading = true)
+        viewModelScope.launch {
+            try {
+                val response = RetrofitClient.authApiService.register(
+                    RegisterRequest(name, email, password, roleId)
+                )
+                if (response.isSuccessful && response.body() != null) {
+                    _state.value = AuthState(
+                        isLoading = false,
+                        isRegisterSuccess = true,
+                        errorMessage = null
+                    )
+                } else {
+                    _state.value = AuthState(errorMessage = "El correo ya existe o los datos son inválidos")
+                }
+            } catch (e: Exception) {
+                _state.value = AuthState(errorMessage = "Error de red local: ${e.localizedMessage}")
+            }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            sessionManager.clearSession()
+            _state.value = AuthState(isSuccess = false, token = null, user = null)
+        }
+    }
+
+    fun clearErrors() {
+        _state.value = _state.value.copy(errorMessage = null, isRegisterSuccess = false)
     }
 }

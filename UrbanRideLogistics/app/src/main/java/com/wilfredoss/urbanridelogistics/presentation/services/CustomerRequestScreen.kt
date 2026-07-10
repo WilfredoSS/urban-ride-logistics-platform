@@ -1,102 +1,227 @@
 package com.wilfredoss.urbanridelogistics.presentation.services
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.android.gms.location.LocationServices
 import com.wilfredoss.urbanridelogistics.data.remote.dto.CreateServiceRequest
 import com.wilfredoss.urbanridelogistics.data.remote.dto.LocationDto
+import com.wilfredoss.urbanridelogistics.presentation.components.OsmMapView
+import org.osmdroid.util.GeoPoint
 
+/**
+ * Pantalla principal para clientes.
+ * Permite la selección de trayectos mediante un mapa interactivo y la solicitud de servicios.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomerRequestScreen(
     token: String,
-    viewModel: ServiceViewModel = viewModel()
+    viewModel: ServiceViewModel = viewModel(),
+    onLogout: () -> Unit
 ) {
     val state by viewModel.state
+    val context = LocalContext.current
+    
+    var originPoint by remember { mutableStateOf<GeoPoint?>(null) }
+    var destinationPoint by remember { mutableStateOf<GeoPoint?>(null) }
+    
+    var originAddress by remember { mutableStateOf("") }
+    var destinationAddress by remember { mutableStateOf("") }
 
-    // Estados locales para simular las entradas del mapa/direcciones
-    var originAddress by remember { mutableStateOf("Plaza Bolívar") }
-    var destinationAddress by remember { mutableStateOf("Centro de Calabozo") }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = "Solicitar Nuevo Servicio",
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        OutlinedTextField(
-            value = originAddress,
-            onValueChange = { originAddress = it },
-            label = { Text("Dirección de Origen") },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        OutlinedTextField(
-            value = destinationAddress,
-            onValueChange = { destinationAddress = it },
-            label = { Text("Dirección de Destino") },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        if (state.isLoading) {
-            CircularProgressIndicator()
-        } else {
-            Button(
-                onClick = {
-                    // Construimos la petición simulando coordenadas geográficas fijas para desarrollo
-                    val request = CreateServiceRequest(
-                        origin = LocationDto(originAddress, 8.9242, -67.4284),
-                        destination = LocationDto(destinationAddress, 8.9300, -67.4200)
-                    )
-                    viewModel.requestService(token, request)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = originAddress.isNotBlank() && destinationAddress.isNotBlank()
-            ) {
-                Text("Confirmar y Enviar")
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            getCurrentLocation(context) { point ->
+                originPoint = point
+                originAddress = "Mi ubicación actual"
             }
         }
+    }
 
-        // Feedback de éxito
-        state.successMessage?.let { success ->
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(text = success, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyLarge)
+    // Verificación y solicitud de permisos de ubicación al inicio.
+    LaunchedEffect(Unit) {
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            getCurrentLocation(context) { point ->
+                originPoint = point
+                originAddress = "Mi ubicación actual"
+            }
+        } else {
+            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+    }
 
-        // Feedback de error
-        state.errorMessage?.let { error ->
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(text = error, color = MaterialTheme.colorScheme.error)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Solicitar Servicio", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = onLogout) {
+                        Icon(Icons.Default.ExitToApp, contentDescription = "Cerrar Sesión")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            )
+        }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.5f)
+                    .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+            ) {
+                OsmMapView(
+                    origin = originPoint,
+                    destination = destinationPoint,
+                    onPointSelected = { point ->
+                        if (originPoint == null) {
+                            originPoint = point
+                            originAddress = "Punto de Origen Seleccionado"
+                        } else if (destinationPoint == null) {
+                            destinationPoint = point
+                            destinationAddress = "Punto de Destino Seleccionado"
+                        }
+                    }
+                )
+
+                SmallFloatingActionButton(
+                    onClick = {
+                        originPoint = null
+                        destinationPoint = null
+                        originAddress = ""
+                        destinationAddress = ""
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp),
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    Icon(Icons.Default.Clear, contentDescription = "Limpiar")
+                }
+            }
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.5f)
+                    .padding(16.dp),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Detalles del Trayecto",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    OutlinedTextField(
+                        value = originAddress,
+                        onValueChange = { originAddress = it },
+                        label = { Text("Origen") },
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = { Icon(Icons.Default.Place, contentDescription = null, tint = Color.Blue) },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = destinationAddress,
+                        onValueChange = { destinationAddress = it },
+                        label = { Text("Destino") },
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.Red) },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (state.isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                    } else {
+                        Button(
+                            onClick = {
+                                val request = CreateServiceRequest(
+                                    origin = LocationDto(
+                                        originAddress,
+                                        originPoint?.latitude ?: 0.0,
+                                        originPoint?.longitude ?: 0.0
+                                    ),
+                                    destination = LocationDto(
+                                        destinationAddress,
+                                        destinationPoint?.latitude ?: 0.0,
+                                        destinationPoint?.longitude ?: 0.0
+                                    )
+                                )
+                                viewModel.requestService(token, request)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp),
+                            enabled = originPoint != null && destinationPoint != null && originAddress.isNotBlank() && destinationAddress.isNotBlank(),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text("Confirmar Pedido", style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+
+                    // Mensajes de estado
+                    state.successMessage?.let {
+                        Text(it, color = Color(0xFF2E7D32), style = MaterialTheme.typography.bodySmall)
+                    }
+                    state.errorMessage?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun getCurrentLocation(context: Context, onLocationReceived: (GeoPoint) -> Unit) {
+    val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
+    fusedLocationClient.lastLocation.addOnSuccessListener { location ->
+        location?.let {
+            onLocationReceived(GeoPoint(it.latitude, it.longitude))
         }
     }
 }

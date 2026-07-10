@@ -12,6 +12,10 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 
+/**
+ * Interfaz de Retrofit para los servicios de logística.
+ * Define los endpoints para la gestión de solicitudes y asignaciones.
+ */
 interface ServiceApiService {
 
     @POST("api/v1/services/request")

@@ -2,6 +2,10 @@ package com.wilfredoss.urbanridelogistics.data.remote.dto
 
 import com.google.gson.annotations.SerializedName
 
+/**
+ * Objetos de Transferencia de Datos (DTO) para los servicios de logística.
+ * Mapean la respuesta JSON del servidor a objetos Kotlin.
+ */
 data class PendingServicesListResponse(
     @SerializedName("services") val services: List<ServiceResponse>
 )
